@@ -71,8 +71,8 @@ coordinator". Click **Add site** (or **Sites** in the nav) and fill in:
 - **Coordinator URL** — e.g. `https://coord.site-a.example`. Trailing slashes
   are stripped automatically.
 - **Operator token** — the `COORDINATOR_OPERATOR_TOKEN` value from that site's
-  `.env`. Required for POSTs; `/v1/healthz` and `/v1/runs/{id}` work without
-  it.
+  `.env`. Required for **all** `/v1/runs*` and `/v1/counts*` endpoints (reads and
+  writes alike); only `/v1/healthz` is reachable without it.
 
 Repeat for every site you aggregate. A green health pill within ~10 seconds
 means the dashboard can reach that coordinator and it's responding.
@@ -94,7 +94,7 @@ curl -s -X POST https://coord.site-a.example/v1/runs \
   -H "Authorization: Bearer $COORDINATOR_OPERATOR_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"shard_ref": "s3://my-bucket/site-a/shard-000.vcf.gz"}'
-# → { "run_id": "…", "state": "pending", "site_id": "…", "started_at": "…" }
+# → 202 Accepted { "run_id": "…", "state": "running", "site_id": "…", "started_at": "…" }
 ```
 
 Within a couple of seconds the run appears in the dashboard's federation

@@ -52,6 +52,62 @@ def test_post_run_rejects_unknown_fields(client: TestClient) -> None:
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "bad_ref",
+    [
+        "/etc/evil.nf",
+        "../../evil.nf",
+        "../secrets/x.nf",
+        "sub/../../../etc/x.nf",
+        "..",
+    ],
+)
+def test_post_run_rejects_pipeline_ref_traversal(
+    client: TestClient, bad_ref: str
+) -> None:
+    """pipeline_ref must stay under the pipeline root: absolute paths and any
+    '..' component are rejected before a subprocess is ever spawned."""
+
+    resp = client.post(
+        "/v1/runs",
+        json={"shard_ref": "s1", "pipeline_ref": bad_ref},
+        headers=_AUTH,
+    )
+    assert resp.status_code == 422, resp.text
+
+
+def test_launch_failure_marks_run_failed_not_orphaned(settings) -> None:
+    """If the launcher raises, the run must be recorded FAILED (terminal), not
+    left stuck PENDING with no watcher — otherwise cancel returns 409 forever
+    and the dashboard shows a ghost run until the next restart."""
+
+    from fastapi.testclient import TestClient
+
+    from site_coordinator.launcher import FakeLauncher, LaunchSpec
+    from site_coordinator.main import create_app
+
+    from .conftest import _StubBacalhau
+
+    class _ExplodingLauncher(FakeLauncher):
+        def launch(self, spec: LaunchSpec):  # type: ignore[override]
+            raise RuntimeError("boom: nextflow binary missing")
+
+    app = create_app(
+        settings=settings,
+        launcher=_ExplodingLauncher(),
+        bacalhau=_StubBacalhau(alive=True),
+    )
+    with TestClient(app, raise_server_exceptions=False) as c:
+        resp = c.post("/v1/runs", json={"shard_ref": "s1"}, headers=_AUTH)
+        assert resp.status_code == 500, resp.text
+
+        listing = c.get("/v1/runs", headers=_AUTH).json()
+        assert listing["total"] == 1, listing
+        run = listing["runs"][0]
+        assert run["state"] == "failed", run
+        assert run["finished_at"], run
+
+
 def test_happy_path_run_reaches_succeeded(client: TestClient) -> None:
     resp = client.post(
         "/v1/runs",

@@ -56,6 +56,9 @@ jobs:
       - name: Audit
         run: npm audit --audit-level=high
 
+      - name: Lint
+        run: npm run lint
+
       - name: Type check
         run: npm run typecheck
 
@@ -64,3 +67,29 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  examples:
+    name: Examples (lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Full pipeline runs need Docker + bacalhau + Nextflow 24.10, which is too
+      # heavy for CI. At minimum, static-check the shell gates (including the
+      # privacy invariant in check.sh) and byte-compile the data generators so
+      # they cannot regress with a green build.
+      - name: ShellCheck run/check scripts
+        run: |
+          shellcheck examples/plink-gwas/run.sh \
+                     examples/plink-gwas/check.sh \
+                     examples/federated-af/run.sh
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Byte-compile example generators
+        run: |
+          python -m py_compile \
+            examples/plink-gwas/generate-plink-data.py \
+            examples/federated-af/generate-shards.py

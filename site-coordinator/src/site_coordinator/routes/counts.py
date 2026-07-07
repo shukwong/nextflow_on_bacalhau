@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 
 from ..auth import require_operator
+from ..invariant import digest_file
 from ..models import RunState
 
 router = APIRouter(tags=["counts"])
@@ -44,6 +45,18 @@ async def get_counts(run_id: str, request: Request) -> FileResponse:
     counts_path = supervisor.counts_path(run_id)
     if not counts_path.exists():
         raise HTTPException(status_code=404, detail="Counts file missing on disk.")
+
+    # TOCTOU guard: the invariant + digest were computed at finalize. Re-hash the
+    # bytes we are about to serve and confirm they still match, so a file swapped
+    # on disk after finalize is not served under a stale integrity header.
+    if run.result_digest and digest_file(counts_path) != run.result_digest:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "reason": "counts digest mismatch",
+                "expected": run.result_digest,
+            },
+        )
 
     audit.record_counts_fetch(
         run_id=run_id,

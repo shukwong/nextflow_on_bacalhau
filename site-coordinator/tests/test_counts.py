@@ -41,6 +41,66 @@ def test_counts_blocked_when_invariant_fails(leaky_client: TestClient) -> None:
     assert detail["reason"] in {"run is not in succeeded state", "privacy invariant failed"}
 
 
+def test_counts_409_when_succeeded_but_invariant_failed(client: TestClient) -> None:
+    """Directly exercise the defense-in-depth re-gate: a run in SUCCEEDED state
+    whose stored invariant is not ok must be blocked with the specific
+    'privacy invariant failed' reason (not merely the 'not succeeded' gate)."""
+
+    from datetime import UTC, datetime
+
+    from site_coordinator.models import (
+        InvariantCheck,
+        InvariantResult,
+        RunState,
+        SiteRun,
+    )
+
+    store = client.app.state.store  # type: ignore[attr-defined]
+    run = SiteRun(
+        run_id="fr-succ-leaky",
+        site_id="test-site",
+        pipeline_ref="main.nf",
+        shard_ref="s1",
+        state=RunState.SUCCEEDED,
+        started_at=datetime.now(UTC),
+        invariant=InvariantResult(
+            ok=False,
+            checks=(
+                InvariantCheck(
+                    name="no_sample_ids",
+                    expected="none",
+                    observed="HG00096",
+                    passed=False,
+                ),
+            ),
+        ),
+    )
+    store.put(run)
+
+    resp = client.get(f"/v1/counts/{run.run_id}", headers=_AUTH)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["reason"] == "privacy invariant failed"
+
+
+def test_counts_rejected_if_file_tampered_after_success(client: TestClient) -> None:
+    """TOCTOU guard: the invariant + digest are computed at finalize, but the
+    served bytes must be re-verified against the stored digest so a file swapped
+    on disk after success is not served with a stale integrity header."""
+
+    resp = client.post("/v1/runs", json={"shard_ref": "s1"}, headers=_AUTH)
+    run_id = resp.json()["run_id"]
+    wait_for_state(client, run_id, states=("succeeded",))
+
+    counts_path = client.app.state.supervisor.counts_path(run_id)  # type: ignore[attr-defined]
+    counts_path.write_text(
+        "CHROM\tPOS\tREF\tALT\tAC\tAN\nchr9\t1\tA\tG\t9\t9\n", encoding="utf-8"
+    )
+
+    resp2 = client.get(f"/v1/counts/{run_id}", headers=_AUTH)
+    assert resp2.status_code == 409, resp2.text
+    assert resp2.json()["detail"]["reason"] == "counts digest mismatch"
+
+
 def test_counts_404_for_unknown_run(client: TestClient) -> None:
     resp = client.get("/v1/counts/fr-nope", headers=_AUTH)
     assert resp.status_code == 404

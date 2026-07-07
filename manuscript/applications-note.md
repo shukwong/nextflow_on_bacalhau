@@ -47,8 +47,10 @@ crossed a node boundary.
 
 **Availability and implementation.** nf-bacalhau is implemented in Groovy,
 distributed under the Apache 2.0 licence, and available at
-<https://github.com/shukwong/nextflow_on_bacalhau>. Documentation and a
-worked federated-genomics example are hosted at
+<https://github.com/shukwong/nf-bacalhau>. The federation tooling (site
+coordinator + dashboard), documentation, and a worked federated-genomics example
+are hosted in the research repository at
+<https://github.com/shukwong/nextflow_on_bacalhau> and
 <https://shukwong.github.io/nextflow_on_bacalhau/>.
 
 **Contact.** wendy.wong@example.org
@@ -203,7 +205,9 @@ holds.
 
 **Project name.** nf-bacalhau
 
-**Project home page.** <https://github.com/shukwong/nextflow_on_bacalhau>
+**Project home page.** <https://github.com/shukwong/nf-bacalhau> (plugin);
+<https://github.com/shukwong/nextflow_on_bacalhau> (federation tooling and
+worked examples)
 
 **Operating systems.** Linux, macOS (tested on Apple Silicon and x86_64).
 

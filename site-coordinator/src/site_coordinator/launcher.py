@@ -18,6 +18,23 @@ from pathlib import Path
 from typing import Protocol
 
 
+def resolve_pipeline_path(pipeline_root: Path, pipeline_ref: str) -> Path:
+    """Resolve ``pipeline_ref`` under ``pipeline_root`` and confirm it does not
+    escape the root. Raises ``ValueError`` on an absolute path or ``..`` escape.
+
+    Defense in depth: `RunRequest` already validates this at the API boundary,
+    but the launcher is the last gate before a subprocess is spawned.
+    """
+
+    candidate = (pipeline_root / pipeline_ref).resolve()
+    root = pipeline_root.resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError(
+            f"pipeline_ref {pipeline_ref!r} escapes pipeline_root {pipeline_root}"
+        )
+    return candidate
+
+
 @dataclass(frozen=True)
 class LaunchSpec:
     run_id: str
@@ -51,6 +68,7 @@ class NextflowLauncher:
     """Real launcher — spawns `nextflow run`."""
 
     def launch(self, spec: LaunchSpec) -> LaunchHandle:
+        pipeline_path = resolve_pipeline_path(spec.pipeline_root, spec.pipeline_ref)
         spec.workdir.mkdir(parents=True, exist_ok=True)
         log_path = spec.workdir / "nextflow.log"
         counts_path = spec.workdir / spec.counts_filename
@@ -58,7 +76,7 @@ class NextflowLauncher:
         cmd = [
             spec.nextflow_binary,
             "run",
-            str(spec.pipeline_root / spec.pipeline_ref),
+            str(pipeline_path),
             "-work-dir",
             str(spec.workdir / "work"),
             "-with-report",
@@ -75,7 +93,7 @@ class NextflowLauncher:
         env.setdefault("NXF_ANSI_LOG", "false")
 
         log_fh = log_path.open("wb")
-        proc = subprocess.Popen(  # noqa: S603 — command comes from typed config
+        proc = subprocess.Popen(  # noqa: S603 — argv list (no shell); pipeline_ref confined above
             cmd,
             stdout=log_fh,
             stderr=subprocess.STDOUT,
@@ -114,7 +132,7 @@ class NextflowLauncher:
             [
                 spec.nextflow_binary,
                 "run",
-                str(spec.pipeline_root / spec.pipeline_ref),
+                str(resolve_pipeline_path(spec.pipeline_root, spec.pipeline_ref)),
                 "--shard_ref",
                 spec.shard_ref,
                 "--out_dir",

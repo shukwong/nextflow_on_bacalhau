@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
 from fastapi import FastAPI
@@ -56,6 +56,12 @@ def create_app(
 
         workdir_root = resolved_settings.workdir_root
         workdir_root.mkdir(parents=True, exist_ok=True)
+        # Restrict the run/state/audit tree to the owner. The default lives under
+        # a predictable /tmp path (a demo default — override COORDINATOR_WORKDIR_ROOT
+        # in production); 0700 blocks other local users from reading state/audit
+        # metadata or pre-creating the directory via symlink.
+        with suppress(OSError):
+            workdir_root.chmod(0o700)
 
         snapshot_path = workdir_root / "state" / "runs.json"
         app.state.store = run_store or RunStore(snapshot_path=snapshot_path)

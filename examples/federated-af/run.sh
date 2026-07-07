@@ -70,6 +70,12 @@ nf_minor="$(printf '%s' "$nf_version_raw" | cut -d. -f2)"
 if (( 10#$nf_major < NEXTFLOW_MIN_MAJOR )) || { (( 10#$nf_major == NEXTFLOW_MIN_MAJOR )) && (( 10#$nf_minor < NEXTFLOW_MIN_MINOR )); }; then
   fail "Nextflow >=${NEXTFLOW_MIN_MAJOR}.${NEXTFLOW_MIN_MINOR}.0 required (plugin manifest), found $nf_version_raw at '$NEXTFLOW_BIN'."
 fi
+# The plugin is pinned to the 24.10.x LTS line and rejects newer lines (e.g. 25.x)
+# at load time. Enforce the upper bound too, so a default 25.x launcher fails with
+# this clear message instead of an opaque plugin-load error.
+if (( 10#$nf_major > NEXTFLOW_MIN_MAJOR )) || { (( 10#$nf_major == NEXTFLOW_MIN_MAJOR )) && (( 10#$nf_minor > NEXTFLOW_MIN_MINOR )); }; then
+  fail "Nextflow ${NEXTFLOW_MIN_MAJOR}.${NEXTFLOW_MIN_MINOR}.x (LTS) required; found $nf_version_raw at '$NEXTFLOW_BIN'. The nf-bacalhau plugin rejects newer lines — use the official launcher with NXF_VER=24.10.0 (Homebrew's nextflow ignores NXF_VER)."
+fi
 
 docker info >/dev/null 2>&1 || fail "Docker daemon is not running"
 

@@ -15,7 +15,14 @@ RUN pip install --no-cache-dir .
 ENV COORDINATOR_WORKDIR_ROOT=/var/lib/site-coordinator \
     COORDINATOR_HOST=0.0.0.0 \
     COORDINATOR_PORT=8080
-RUN mkdir -p /var/lib/site-coordinator
+
+# Run as an unprivileged user — the coordinator spawns subprocesses, so it should
+# not be root. (Consider also pinning the base image by digest, e.g.
+# python:3.12-slim@sha256:..., for reproducible builds.)
+RUN useradd --system --uid 10001 --user-group --home-dir /var/lib/site-coordinator appuser \
+    && mkdir -p /var/lib/site-coordinator \
+    && chown -R appuser:appuser /var/lib/site-coordinator
+USER appuser
 
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 \

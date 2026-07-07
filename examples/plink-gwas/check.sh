@@ -48,13 +48,23 @@ read -r maxN fullN total badN < <(awk -v c="$ncol" -v K="$COHORTS" '
 (( fullN * 2 > total ))  || fail "only $fullN/$total SNPs pooled across all cohorts (expected a majority)"
 ok "pooled across cohorts: $fullN/$total SNPs at N=$COHORTS (combined SNPs: $rows)"
 
-# 4. privacy invariant: no sample-level identifier in the meta OR any per-cohort output
+# 4. privacy invariant: no sample-level identifier in the meta OR any other file
+#    that leaves a task — per-cohort association tables AND PLINK logs AND the
+#    published side-car files (meta_analysis.log, cohorts.txt). Scanning only the
+#    .assoc.logistic + meta would let a leak in an unscanned output pass silently.
 shopt -s nullglob
 assoc=("$WORK"/*/*/*.assoc.logistic)
 (( ${#assoc[@]} >= COHORTS )) || fail "expected >= $COHORTS per-cohort .assoc.logistic files, found ${#assoc[@]}"
-if grep -EqhI "$SAMPLE_ID_RE" "$META" "${assoc[@]}"; then
+logs=("$WORK"/*/*/*.log)                    # PLINK per-cohort ${name}.log
+published_dir="$(dirname "$META")"
+sidecar=()
+for f in "$published_dir/meta_analysis.log" "$published_dir/cohorts.txt"; do
+  [[ -f "$f" ]] && sidecar+=("$f")
+done
+scan=("$META" "${assoc[@]}" "${logs[@]}" "${sidecar[@]}")
+if grep -EqhI "$SAMPLE_ID_RE" "${scan[@]}"; then
   fail "a sample-level identifier leaked into an output file — per-sample data escaped a task"
 fi
-ok "no sample-level identifier in any output (${#assoc[@]} cohort files + meta)"
+ok "no sample-level identifier in any output (${#assoc[@]} assoc + ${#logs[@]} logs + ${#sidecar[@]} side-car + meta)"
 
 ok "plink-gwas reproducibility + privacy checks passed"

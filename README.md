@@ -10,9 +10,10 @@ examples. The Nextflow executor that submits work to Bacalhau lives in its own
 repository:
 
 > **Plugin:** [`shukwong/nf-bacalhau`](https://github.com/shukwong/nf-bacalhau)
-> — the `nf-bacalhau` Nextflow executor plugin (installable from the Nextflow
-> Plugin Registry). This repo consumes it as a published artifact and contains
-> no plugin source or Gradle build.
+> — the `nf-bacalhau` Nextflow executor plugin. Today it is built from a local
+> checkout (`NF_BACALHAU_REPO`); publishing to the Nextflow Plugin Registry is
+> planned. This repo consumes it as an external plugin artifact and contains no
+> plugin source or Gradle build.
 
 ## What's here
 
@@ -37,7 +38,7 @@ checkout via `NF_BACALHAU_REPO=/path/to/nf-bacalhau`).
 ```bash
 # using a local plugin checkout:
 NF_BACALHAU_REPO=~/GIT/nf-bacalhau ./examples/plink-gwas/run.sh
-# or, once the plugin is installed from the registry:
+# or, if the plugin is already installed/pre-staged (registry publishing planned):
 ./examples/plink-gwas/run.sh --skip-build
 ```
 
