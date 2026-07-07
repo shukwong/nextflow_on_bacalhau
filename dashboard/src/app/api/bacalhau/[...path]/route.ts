@@ -51,12 +51,14 @@ async function forward(
       },
     });
   } catch (err) {
+    // Log the internal target + error server-side only; never return them to the
+    // client, which would disclose the internal orchestrator host/topology.
+    console.error('bacalhau proxy fetch failed', {
+      target,
+      message: err instanceof Error ? err.message : String(err),
+    });
     return NextResponse.json(
-      {
-        error: 'bacalhau_proxy_unreachable',
-        target,
-        message: err instanceof Error ? err.message : String(err),
-      },
+      { error: 'bacalhau_proxy_unreachable' },
       { status: 502 },
     );
   }

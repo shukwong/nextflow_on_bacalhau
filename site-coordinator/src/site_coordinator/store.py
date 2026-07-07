@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import tempfile
 import threading
-from collections.abc import Iterator
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -66,9 +65,12 @@ class RunStore:
         with self._lock:
             return self._runs.get(run_id)
 
-    def all(self) -> Iterator[SiteRun]:
+    def all(self) -> list[SiteRun]:
+        # Return a materialized snapshot so the lock is never held across a
+        # caller's iteration (a generator that held the lock during its yields
+        # would keep the RLock until fully consumed — a latent deadlock).
         with self._lock:
-            yield from list(self._runs.values())
+            return list(self._runs.values())
 
     def reset_stale_runs(self, now: datetime) -> int:
         """Mark non-terminal runs as failed on startup.

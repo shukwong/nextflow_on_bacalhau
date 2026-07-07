@@ -1,53 +1,45 @@
 # Testing with Docker
 
-This project requires **JDK 21** to build and test, as mandated by the `io.nextflow.nextflow-plugin` Gradle plugin. If you do not have JDK 21 installed locally, or if you are experiencing version conflicts, you can use Docker to run the tests in a clean, isolated environment.
+> **Note:** The `nf-bacalhau` Nextflow plugin — including its Gradle/JDK 21 build
+> and test suite — now lives in its own repository,
+> [`shukwong/nf-bacalhau`](https://github.com/shukwong/nf-bacalhau). This research
+> repo contains **no** plugin source or Gradle build, so the old `gradle test`
+> Docker recipe no longer applies here. Build/test the plugin in its own repo.
 
-## Prerequisites
+This repo's components are tested with their native toolchains (see
+[CONTRIBUTING.md](CONTRIBUTING.md) and the CI workflow in
+`.github/workflows/ci.yml`). Docker is used to **run** the site coordinator, not
+to build it.
 
-*   [Docker](https://www.docker.com/) must be installed and running on your machine.
+## Site coordinator
 
-## Running Tests
-
-Run the following command in the root of the repository to execute the full test suite using the official Gradle Docker image (which includes JDK 21):
-
-```bash
-docker run --rm \
-    -v "$PWD":/home/gradle/project \
-    -w /home/gradle/project \
-    gradle:jdk21 \
-    gradle test
-```
-
-### Command Breakdown
-
-*   `docker run --rm`: Runs a container and automatically removes it after it exits.
-*   `-v "$PWD":/home/gradle/project`: Mounts your current working directory (the plugin code) into the container at `/home/gradle/project`.
-*   `-w /home/gradle/project`: Sets the working directory inside the container to the mounted project folder.
-*   `gradle:jdk21`: Uses the official Docker image for Gradle with JDK 21.
-*   `gradle test`: The command to execute the standard Gradle test task.
-
-## Troubleshooting
-
-### SSL / Network Issues
-If you are running this in a restricted network environment (e.g., behind a corporate proxy), you might encounter SSL handshake errors or timeouts when Gradle attempts to download dependencies from Maven Central.
-
-**Symptoms:**
-*   `javax.net.ssl.SSLHandshakeException`
-*   `PKIX path building failed`
-*   `Could not resolve io.nextflow:nextflow:...`
-
-**Solution:**
-Ensure your Docker daemon has access to the internet and that any necessary proxy configurations are passed to the container. You may need to configure Gradle properties within the project or pass environment variables to the Docker container (e.g., `-e HTTP_PROXY=...`).
-
-### Permission Issues (Linux)
-On Linux systems, files created by the Docker container (like the `.gradle` cache or `build` directory) might be owned by `root`. To avoid this, you can pass your user ID to the container:
+The coordinator ships a `Dockerfile` and `docker-compose.yaml`. To build and run
+it in a container:
 
 ```bash
-docker run --rm \
-    -u $(id -u):$(id -g) \
-    -v "$PWD":/home/gradle/project \
-    -w /home/gradle/project \
-    gradle:jdk21 \
-    gradle test
+cd site-coordinator
+docker compose up --build
+# health check:
+curl -s http://localhost:8080/v1/healthz
 ```
 
+To run its test suite (ruff + mypy + pytest) in a clean Python image:
+
+```bash
+docker run --rm -v "$PWD/site-coordinator":/app -w /app python:3.12-slim \
+    bash -c "pip install -e '.[dev]' && ruff check . && mypy && pytest"
+```
+
+## Dashboard
+
+```bash
+docker run --rm -v "$PWD/dashboard":/app -w /app node:22-slim \
+    bash -c "npm ci && npm run lint && npm run typecheck && npm test && npm run build"
+```
+
+## Examples
+
+The end-to-end examples need Docker, the `bacalhau` CLI, Nextflow 24.10.x, and the
+`nf-bacalhau` plugin; they are not run inside a single container. See
+[`examples/plink-gwas/README.md`](examples/plink-gwas/README.md) and
+[`examples/federated-af/README.md`](examples/federated-af/README.md).

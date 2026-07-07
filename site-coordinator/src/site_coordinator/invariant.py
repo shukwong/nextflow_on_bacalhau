@@ -3,6 +3,8 @@
 The coordinator refuses to publish a per-site counts.tsv unless every check
 below passes. The checks mirror what the federated-AF demo's run.sh does
 at the edge, re-implemented here so the aggregator can't pull leaky data.
+Like run.sh, the row scan inspects cell *content* (not just column count) so a
+sample identifier smuggled inside a field cannot slip past a well-formed row.
 
 Schema contract (per-site counts, design §2):
     CHROM  POS  REF  ALT  AC  AN     (6 columns, tab-delimited)
@@ -19,7 +21,7 @@ from .models import InvariantCheck, InvariantResult
 EXPECTED_COLUMNS = ("CHROM", "POS", "REF", "ALT", "AC", "AN")
 EXPECTED_COL_COUNT = len(EXPECTED_COLUMNS)
 
-# Signatures for per-sample columns we must never see.
+# Signatures for per-sample *column names* we must never see in the header.
 _SAMPLE_ID_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^FORMAT$", re.IGNORECASE),
     re.compile(r"^GT$", re.IGNORECASE),
@@ -29,6 +31,25 @@ _SAMPLE_ID_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^HG\d+", re.IGNORECASE),
     re.compile(r"^NA\d+", re.IGNORECASE),
 )
+
+# Signatures for per-sample identifiers / genotypes appearing anywhere inside a
+# data cell. Aligned with the edge checks: examples/federated-af/run.sh greps
+# for ``site[A-Z]_P[0-9]`` and examples/plink-gwas/check.sh for
+# ``cohort[A-Z]_(S|FAM)[0-9]``.
+_SAMPLE_ID_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"HG\d{3,}", re.IGNORECASE),
+    re.compile(r"NA\d{4,}", re.IGNORECASE),
+    re.compile(r"site[A-Z]_P\d", re.IGNORECASE),
+    re.compile(r"cohort[A-Z]_(?:S|FAM)\d", re.IGNORECASE),
+)
+
+# A well-formed data cell contains only these characters — no whitespace and no
+# genotype/assignment separators (``/`` ``|`` ``:`` ``;`` ``=`` ``,`` space),
+# which are exactly what a smuggled per-sample record would need.
+_FIELD_CHARSET = re.compile(r"^[A-Za-z0-9_.*+-]+$")
+_INTEGER = re.compile(r"^\d+$")
+# Column indices whose values must be bare non-negative integers.
+_INTEGER_COLUMNS = (1, 4, 5)  # POS, AC, AN
 
 # Hard ceiling on per-site counts file size. A legitimate site counts file
 # with ~10^7 variants is bounded by ~500 MB; 1 GiB is a generous upper bound.
@@ -41,6 +62,24 @@ def _header_is_leaky(header_cells: list[str]) -> list[str]:
         if any(pat.match(cell) for pat in _SAMPLE_ID_PATTERNS):
             leaked.append(cell)
     return leaked
+
+
+def _field_shape_ok(cells: list[str]) -> bool:
+    """True if every cell has an allowed character set and the numeric columns
+    (POS, AC, AN) are bare non-negative integers."""
+
+    if not all(_FIELD_CHARSET.match(cell) for cell in cells):
+        return False
+    return all(_INTEGER.match(cells[i]) for i in _INTEGER_COLUMNS)
+
+
+def _row_sample_leak(cells: list[str]) -> str | None:
+    """Return the first cell that carries a per-sample identifier signature."""
+
+    for cell in cells:
+        if any(pat.search(cell) for pat in _SAMPLE_ID_VALUE_PATTERNS):
+            return cell
+    return None
 
 
 def check_counts_file(path: Path) -> InvariantResult:
@@ -101,15 +140,28 @@ def check_counts_file(path: Path) -> InvariantResult:
             )
         )
 
-        # Scan every data row. MAX_FILE_BYTES already bounds the cost; capping
-        # the row count would let a leaky row past the checker on a long file.
+        # Scan every data row for structure *and content*. MAX_FILE_BYTES bounds
+        # the cost; capping the row count would let a leaky row past the checker
+        # on a long file. A column-count mismatch is structural and stops the
+        # scan (the file already fails); content violations are recorded so the
+        # observed value points at the first offending row.
         bad_row: int | None = None
+        bad_shape_row: int | None = None
+        bad_id: tuple[int, str] | None = None
         for idx, line in enumerate(fh, start=2):
             if not line.strip():
                 continue
             cells = line.rstrip("\n").split("\t")
             if len(cells) != EXPECTED_COL_COUNT:
                 bad_row = idx
+                break
+            if bad_shape_row is None and not _field_shape_ok(cells):
+                bad_shape_row = idx
+            if bad_id is None:
+                leaked = _row_sample_leak(cells)
+                if leaked is not None:
+                    bad_id = (idx, leaked)
+            if bad_shape_row is not None and bad_id is not None:
                 break
 
         checks.append(
@@ -118,6 +170,22 @@ def check_counts_file(path: Path) -> InvariantResult:
                 expected=f"{EXPECTED_COL_COUNT} per row",
                 observed="ok" if bad_row is None else f"row {bad_row}",
                 passed=bad_row is None,
+            )
+        )
+        checks.append(
+            InvariantCheck(
+                name="rows_field_shape",
+                expected="POS/AC/AN integers; no separators or whitespace in any field",
+                observed="ok" if bad_shape_row is None else f"row {bad_shape_row}",
+                passed=bad_shape_row is None,
+            )
+        )
+        checks.append(
+            InvariantCheck(
+                name="rows_no_sample_ids",
+                expected="no per-sample identifier in any data cell",
+                observed="none" if bad_id is None else f"row {bad_id[0]}: {bad_id[1]}",
+                passed=bad_id is None,
             )
         )
 

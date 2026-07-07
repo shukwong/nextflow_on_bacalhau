@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import PurePosixPath
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def _utcnow() -> datetime:
@@ -85,6 +86,19 @@ class RunRequest(BaseModel):
         default=None,
         description="Optional Nextflow profile name.",
     )
+
+    @field_validator("pipeline_ref")
+    @classmethod
+    def _confine_to_pipeline_root(cls, value: str) -> str:
+        """Reject anything that would escape the pipeline root: absolute paths,
+        backslashes, or any ``..`` component. The launcher joins this to
+        ``pipeline_root``, so an unconfined value could run an arbitrary .nf."""
+
+        if not value or value.startswith(("/", "\\", "~")) or "\\" in value:
+            raise ValueError("pipeline_ref must be a relative path under the pipeline root")
+        if ".." in PurePosixPath(value).parts:
+            raise ValueError("pipeline_ref must not contain '..'")
+        return value
 
 
 class RunAcceptance(BaseModel):

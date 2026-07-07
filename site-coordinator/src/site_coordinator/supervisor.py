@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from .models import RunState, SiteRun
 from .store import RunStore
 
 _log = logging.getLogger(__name__)
+
+_TERMINAL_STATES = {RunState.SUCCEEDED, RunState.FAILED, RunState.CANCELLED}
 
 
 def derive_counts_path(settings: Settings, run_id: str) -> Path:
@@ -41,7 +44,17 @@ class RunSupervisor:
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
     async def start(self, run: SiteRun, spec: LaunchSpec) -> LaunchHandle:
-        handle = await asyncio.to_thread(self._launcher.launch, spec)
+        try:
+            handle = await asyncio.to_thread(self._launcher.launch, spec)
+        except Exception:
+            # Launch failed before a watcher exists — mark the run terminal so
+            # it is not left an un-killable PENDING orphan until the next
+            # restart, then propagate so the caller returns an error.
+            _log.exception("launch failed for run %s", run.run_id)
+            self._store.update(
+                run.run_id, state=RunState.FAILED, finished_at=datetime.now(UTC)
+            )
+            raise
         self._handles[run.run_id] = handle
         self._store.update(run.run_id, state=RunState.RUNNING)
         task = asyncio.create_task(self._watch(run.run_id), name=f"watch-{run.run_id}")
@@ -68,6 +81,11 @@ class RunSupervisor:
             )
 
     async def _finalize(self, run_id: str, exit_code: int, handle: LaunchHandle) -> None:
+        current = self._store.get(run_id)
+        if current is not None and current.state in _TERMINAL_STATES:
+            # A concurrent cancel already wrote a terminal state — do not clobber.
+            self._drop(run_id)
+            return
         if exit_code == 0:
             inv = await asyncio.to_thread(check_counts_file, handle.counts_path)
             digest = (
@@ -85,21 +103,40 @@ class RunSupervisor:
             invariant=inv,
             result_digest=digest,
         )
+        self._drop(run_id)
 
     async def cancel(self, run_id: str) -> bool:
         handle = self._handles.get(run_id)
         if handle is None:
             return False
-        await asyncio.to_thread(self._launcher.cancel, handle)
+        # Stop the watcher and wait for it to unwind BEFORE writing CANCELLED, so
+        # a concurrently-finalizing watcher can't overwrite the terminal state
+        # after us (and vice versa).
         task = self._tasks.get(run_id)
         if task and not task.done():
             task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await asyncio.to_thread(self._launcher.cancel, handle)
+        current = self._store.get(run_id)
+        if current is not None and current.state in _TERMINAL_STATES:
+            # Watcher finalized first (e.g. the run actually succeeded) — respect
+            # its terminal state rather than forcing CANCELLED.
+            self._drop(run_id)
+            return True
         self._store.update(
             run_id,
             state=RunState.CANCELLED,
             finished_at=datetime.now(UTC),
         )
+        self._drop(run_id)
         return True
+
+    def _drop(self, run_id: str) -> None:
+        """Release a terminal run's handle/task so the maps don't grow forever."""
+
+        self._handles.pop(run_id, None)
+        self._tasks.pop(run_id, None)
 
     def counts_path(self, run_id: str) -> Path:
         """Return the counts path for a run, even after restart."""

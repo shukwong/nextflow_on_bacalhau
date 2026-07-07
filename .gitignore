@@ -30,6 +30,12 @@ hs_err_pid*
 # Logs
 *.log
 
+# Secrets / local env (never commit; keep the checked-in .env.example templates)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
 # Claude Code
 .claude/
 

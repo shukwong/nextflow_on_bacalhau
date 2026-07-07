@@ -80,3 +80,64 @@ def test_invariant_catches_leaky_row_beyond_2000(tmp_path: Path) -> None:
     assert not result.ok, result.model_dump()
     failed = [c.name for c in result.checks if not c.passed]
     assert "rows_column_count" in failed
+
+
+def test_invariant_rejects_sample_id_embedded_in_valid_row(tmp_path: Path) -> None:
+    """A 6-column header with a sample ID smuggled *inside* a field (so the row
+    still tab-splits to 6 cells) must be rejected. This is the header-only-scan
+    gap: the old checker validated row *shape* by column count only and never
+    looked at cell content, so `120 siteA_P001=0/1` in the AN field slipped
+    through. Mirrors examples/federated-af/run.sh, which greps the file body."""
+
+    path = tmp_path / "counts.tsv"
+    path.write_text(
+        "CHROM\tPOS\tREF\tALT\tAC\tAN\n"
+        "chr1\t1000\tA\tG\t5\t120 siteA_P001=0/1\n",
+        encoding="utf-8",
+    )
+    result = check_counts_file(path)
+    assert not result.ok, result.model_dump()
+    failed = {c.name for c in result.checks if not c.passed}
+    assert failed & {"rows_field_shape", "rows_no_sample_ids"}, result.model_dump()
+
+
+def test_invariant_rejects_nonnumeric_count_field(tmp_path: Path) -> None:
+    """AC/AN must be bare integers; a sample ID in the AC column must fail even
+    though the row has exactly 6 tab-separated fields."""
+
+    path = tmp_path / "counts.tsv"
+    path.write_text(
+        "CHROM\tPOS\tREF\tALT\tAC\tAN\n"
+        "chr1\t1000\tA\tG\tHG00096\t120\n",
+        encoding="utf-8",
+    )
+    result = check_counts_file(path)
+    assert not result.ok, result.model_dump()
+
+
+def test_invariant_rejects_genotype_in_data_cell(tmp_path: Path) -> None:
+    """A genotype like 0/1 in a data cell (6 columns total) must be rejected —
+    the '/' separator is never valid in CHROM/POS/REF/ALT/AC/AN."""
+
+    path = tmp_path / "counts.tsv"
+    path.write_text(
+        "CHROM\tPOS\tREF\tALT\tAC\tAN\n"
+        "chr1\t1000\tA\t0/1\t5\t120\n",
+        encoding="utf-8",
+    )
+    result = check_counts_file(path)
+    assert not result.ok, result.model_dump()
+
+
+def test_invariant_still_passes_clean_multi_row_file(tmp_path: Path) -> None:
+    """Regression guard: the stricter row-content checks must not reject a
+    legitimate 6-column counts file with ordinary allele/count values."""
+
+    path = tmp_path / "counts.tsv"
+    lines = ["CHROM\tPOS\tREF\tALT\tAC\tAN"]
+    for i in range(50):
+        lines.append(f"chr{1 + i % 22}\t{1000 + i}\tA\tG\t{i}\t120")
+    lines.append("chrX\t500\tAC\tGT\t3\t120")  # multi-base alleles are fine
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    result = check_counts_file(path)
+    assert result.ok, result.model_dump()

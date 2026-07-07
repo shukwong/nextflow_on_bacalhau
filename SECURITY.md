@@ -27,6 +27,13 @@ deployment:
   constant-time comparison correctly — the *policy* is the demo limitation).
 - The dashboard stores coordinator operator tokens in browser `localStorage`.
   Use it only from trusted workstations until a server-side secret store exists.
+- The dashboard's Next.js server exposes an **unauthenticated proxy** at
+  `/api/bacalhau/*` that forwards GET/POST/PUT/DELETE (bodies included) to the
+  configured `BACALHAU_API_URL` — typically an unauthenticated Bacalhau
+  orchestrator. The upstream host is fixed server-side (no SSRF host pivot), but
+  anyone who can reach the dashboard can drive that orchestrator's control plane.
+  Bind the dashboard to loopback for demo use; do not expose it on an untrusted
+  network until the proxy enforces the operator token.
 - The examples mount each cohort's genotypes **read-only** into a task and write
   back only per-SNP / aggregate statistics. `examples/*/run.sh` (and
   `examples/plink-gwas/check.sh`) verify that no sample-level identifier leaks
